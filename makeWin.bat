@@ -18,18 +18,18 @@ setlocal enabledelayedexpansion
 
 :: =====================================================================
 :: CONFIG -- adjust these paths for your machine
+::   (each can be overridden by setting the env variable before calling, e.g. in CI)
 :: =====================================================================
-set "QT=C:\Qt6\6.10.2\msvc2022_64"
-set "SEVENZIP=C:\Program Files\7-Zip\7z.exe"
-set "VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-set "NINJA=C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
-set "pathToOpenSees=%USERPROFILE%\bin\OpenSees3.8.0"
-set "pathToDakota=%USERPROFILE%\dakota\dakota6.24"
-set "pathToPython=%USERPROFILE%\python_releases\python3.12.zip"
-set "APPLICATIONS_DIR=%CD%\..\SimCenterBackendApplications\applications"
+if not defined QT               set "QT=C:\Qt6\6.10.2\msvc2022_64"
+if not defined SEVENZIP         set "SEVENZIP=C:\Program Files\7-Zip\7z.exe"
+if not defined VCVARS           set "VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+if not defined pathToOpenSees   set "pathToOpenSees=%USERPROFILE%\bin\OpenSees3.8.0"
+if not defined pathToDakota     set "pathToDakota=%USERPROFILE%\dakota\dakota6.24"
+if not defined pathToPython     set "pathToPython=%USERPROFILE%\python_releases\python3.12.zip"
+if not defined APPLICATIONS_DIR set "APPLICATIONS_DIR=%CD%\..\SimCenterBackendApplications\applications"
 :: =====================================================================
 
-set "PROJECT_NAME=HydroUQ"
+set "PROJECT_NAME=Hydro_UQ"
 set "CONAN_PROFILE=default"
 set "BUILD_DIR=build"
 set "RELEASE=NO"
@@ -108,12 +108,21 @@ if "%RELEASE%"=="YES" (
         echo FAIL: Python zip not found at %pathToPython%
         exit /b 1
     )
+    if not exist "unwanted_apps.txt" (
+        echo FAIL: unwanted_apps.txt not found in project root
+        exit /b 1
+    )
 )
-
 
 :: ---- Initialize MSVC environment (required for Ninja) ----
 
 call "%VCVARS%"
+
+where ninja >nul 2>&1
+if errorlevel 1 (
+    echo FAIL: ninja not found on PATH. Install it, e.g. choco install ninja, or add the VS CMake tools component.
+    exit /b 1
+)
 
 :: ---- Wipe build dir if requested ----
 
@@ -137,7 +146,7 @@ if exist conanfile2.py (
     set "CONAN_FILE_SWAPPED=YES"
 )
 
-conan install . --build missing --output-folder="%BUILD_DIR%" -s build_type=Release -pr "%CONAN_PROFILE%" -c tools.cmake.cmaketoolchain:generator=Ninja
+conan install . --output-folder="%BUILD_DIR%" --build missing -s build_type=Release -pr "%CONAN_PROFILE%" -c tools.cmake.cmaketoolchain:generator=Ninja -c tools.cmake.cmaketoolchain:user_presets=""
 if errorlevel 1 (
     if "%CONAN_FILE_SWAPPED%"=="YES" if exist conanfile.old move /y conanfile.old conanfile.py >nul
     echo.
@@ -145,8 +154,6 @@ if errorlevel 1 (
     echo.
     exit /b 1
 )
-
-
 
 if "%CONAN_FILE_SWAPPED%"=="YES" if exist conanfile.old move /y conanfile.old conanfile.py >nul
 
@@ -156,7 +163,7 @@ echo.
 echo Configuring CMake...
 echo.
 
-:: Temporarily hide preset files — Conan-generated Ninja presets include
+:: Temporarily hide preset files -- Conan-generated Ninja presets include
 :: an architecture field that CMake rejects even with strategy:external.
 :: The cmake call below passes everything explicitly so presets aren't needed.
 if exist CMakePresets.json     ren CMakePresets.json     CMakePresets.json.bak
@@ -164,19 +171,17 @@ if exist CMakeUserPresets.json ren CMakeUserPresets.json CMakeUserPresets.json.b
 
 cmake -B "%BUILD_DIR%" -S . ^
     -G Ninja ^
-    -DCMAKE_MAKE_PROGRAM="%NINJA%" ^
-    -DCMAKE_TOOLCHAIN_FILE="%BUILD_DIR%\generators\conan_toolchain.cmake" ^
+    -DCMAKE_TOOLCHAIN_FILE="%BUILD_DIR%\conan_toolchain.cmake" ^
     -DCMAKE_PREFIX_PATH="%QT%" ^
     -DCMAKE_CXX_FLAGS="%RELEASE_FLAG%" ^
     -DCMAKE_DAKOTA_VERSION=624 ^
     -DCMAKE_BUILD_TYPE=Release
-
-exit /b 1
+set "CMAKE_STATUS=%ERRORLEVEL%"
 
 if exist CMakePresets.json.bak     ren CMakePresets.json.bak     CMakePresets.json
 if exist CMakeUserPresets.json.bak ren CMakeUserPresets.json.bak CMakeUserPresets.json
 
-if errorlevel 1 (
+if not "%CMAKE_STATUS%"=="0" (
     echo.
     echo FAIL: CMake configure failed.
     echo.
@@ -184,7 +189,7 @@ if errorlevel 1 (
 )
 
 :: Touch main entry points so the version string baked into them is always fresh
-copy /b WorkflowAppquoFEM.cpp +,, >nul 2>&1
+copy /b WorkflowAppHydroUQ.cpp +,, >nul 2>&1
 copy /b main.cpp +,, >nul 2>&1
 
 if exist "%BUILD_DIR%\%PROJECT_NAME%.exe" del /f /q "%BUILD_DIR%\%PROJECT_NAME%.exe"
@@ -209,6 +214,7 @@ set "APP_DIR=%BUILD_DIR%\%PROJECT_NAME%_Windows_Download"
 if exist "%APP_DIR%" rmdir /s /q "%APP_DIR%"
 mkdir "%APP_DIR%"
 
+
 :: ---- Copy executable and run windeployqt ----
 
 copy "%BUILD_DIR%\%PROJECT_NAME%.exe" "%APP_DIR%\" >nul
@@ -220,6 +226,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
+
+:: Copy additional runtime DLLs
+
+:: Ninja puts DLLs directly in BUILD_DIR, not a Release\ subdirectory
 for %%f in ("%BUILD_DIR%\*.dll") do copy "%%f" "%APP_DIR%\" >nul
 copy "%QT%\bin\Qt6Core5Compat.dll" "%APP_DIR%\" >nul
 
@@ -230,7 +240,6 @@ if "%RELEASE%"=="NO" (
     exit /b 0
 )
 
-
 :: ===============================
 :: Release Build
 :: ===============================
@@ -238,6 +247,8 @@ if "%RELEASE%"=="NO" (
 echo.
 echo Building release bundle...
 echo.
+
+:: ---- Copy backend applications, OpenSees, Dakota ----
 
 mkdir "%APP_DIR%\applications"
 mkdir "%APP_DIR%\applications\opensees"
@@ -248,7 +259,6 @@ xcopy /s /e /Q    ".\Examples"          "%APP_DIR%\Examples"
 xcopy /s /e /i /q "%APPLICATIONS_DIR%"  "%APP_DIR%\applications\" >nul
 xcopy /s /e /i /q "%pathToOpenSees%"    "%APP_DIR%\applications\opensees\" >nul
 xcopy /s /e /i /q "%pathToDakota%"      "%APP_DIR%\applications\dakota\" >nul
-
 
 :: ---- Extract embedded Python and install SimCenter packages ----
 
@@ -313,5 +323,3 @@ echo.
 echo Release build complete: %BUILD_DIR%\%PROJECT_NAME%_Windows_Download.zip
 echo.
 exit /b 0
-
-

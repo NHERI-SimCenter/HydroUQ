@@ -18,7 +18,13 @@ class HYDROUQ(ConanFile):
         self.requires("zlib/1.3.1")
         self.requires("eigen/3.4.0")
         if self.settings.os != "Linux":
-            self.requires("libcurl/8.12.1")        
+            self.requires("libcurl/8.12.1")
+
+    def layout(self):
+        # flat layout: generators & build output go directly in --output-folder
+        # (cmake_layout would nest them under build/Release/generators)
+        self.folders.build = "."
+        self.folders.generators = "."
 
     def generate(self):
         # Creates 'XXXX-config.cmake' files for find_package()
@@ -31,8 +37,8 @@ class HYDROUQ(ConanFile):
 
         # to address "DLL not found" error during local development .. why seperate generate function rather than typical generators = "CMakeDeps", "CMakeToolchain"
         if self.settings.os == "Windows":
-            # For CMake, the binary usually ends up in build/Release or build/Debug
-            bindir = os.path.join(self.build_folder, str(self.settings.build_type))
+            # Ninja (single-config) puts the exe directly in the build folder
+            bindir = self.build_folder
             for dep in self.dependencies.values():
                 copy(self, "*.dll", dep.cpp_info.bindirs[0], bindir)        
 
