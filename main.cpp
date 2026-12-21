@@ -35,6 +35,7 @@
 #include <QPushButton>
 
 #include <GoogleAnalytics.h>
+#include <WorkflowCLI.h>
 
 #include <QStatusBar>
 #include <QWebEngineView>
@@ -270,6 +271,24 @@ int main(int argc, char *argv[])
     // QGuiApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
 
     QApplication a(argc, argv);
+
+    //
+    // command line run (e.g. the CI examples): HydroUQ -t <sec> -o <results.json> <input.json>
+    // no splash screen and no main window shown; WorkflowCLI loads the input, runs it locally
+    // and writes the results; exit code 0 if results were produced (see WorkflowCLI.cpp)
+    //
+
+    if (argc > 1) {
+      logToFile = true;
+      QString tenant("designsafe");
+      QString storage("designsafe.storage.default/");
+      QString dirName("HydroUQ");
+      TapisV3 *theRemoteService = new TapisV3(tenant, storage, &dirName);
+      WorkflowAppWidget *theInputApp = new WorkflowAppHydroUQ(theRemoteService);
+      MainWindowWorkflowApp w(QString("HydroUQ: Water-borne Hazards Engineering with Uncertainty Quantification"), theInputApp, theRemoteService);
+      WorkflowCLI cli(&w, theInputApp);
+      return cli.parseAndRun(argc, argv);
+    }
 
     // To have a plugin for web engine, uncomment the following lines
     // https://doc.qt.io/qt-5/qtwebengine-overview.html

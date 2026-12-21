@@ -1,0 +1,22 @@
+# examples run by CI (.github/workflows/build.yml); results compared with <example>/out/runSave.json
+# one per line:  <example> [compareUQResults.py options]  # why
+# commented-out lines are examples not run in CI, with the reason
+#
+# Example         Title in Examples.json                                              Time (sec) / why not in CI
+#
+
+# hdro-0001      # Coupled Digital Twin (not in Examples.json)                        OpenFOAM + OpenSees: runs remotely at DesignSafe
+# hdro-0002      # ClaymoreUW MPM - Digital Flume (OSU LWF) - Debris Impacts           MPM (GPU): runs remotely at DesignSafe; locally only zero loads
+# hdro-0003      # Coupled Digital Twin (not in Examples.json)                        OpenFOAM + OpenSees: runs remotely at DesignSafe
+# hdro-0004      # ClaymoreUW MPM - Digital Flume (Waseda TWB) - Debris in Port       MPM (GPU): runs remotely at DesignSafe; locally only zero loads
+hdro-0005        # JONSWAP Spectra - Forward Sampling - Stochastic Wave Loads         35
+hdro-0005-sensitivity  # JONSWAP Spectra - Sensitivity Analysis (input_Sensitivity.json)  50   CI only: src/input.json uses hdro-0005/src files
+hdro-0005-reliability  # JONSWAP Spectra - Reliability Analysis (input_Reliability.json)  22   CI only: src/input.json uses hdro-0005/src files
+hdro-0005-gp     # JONSWAP Spectra - Surrogate Model (input_GP.json)                  23   CI only: src/input.json uses hdro-0005/src files
+# hdro-0006      # ClaymoreUW MPM - Digital Flume (OSU DWB) - Debris Group Motion     MPM (GPU): runs remotely at DesignSafe; locally only zero loads
+# hdro-0007      # ClaymoreUW MPM - Digital Flume (UW WASIRF) - Debris Steady Flow    MPM (GPU): runs remotely at DesignSafe; locally only zero loads
+# hdro-0008      # ClaymoreUW MPM - Digital Flume (USGS) - Debris-Flow Hill-Slope     MPM (GPU): runs remotely at DesignSafe; locally only zero loads
+# hdro-0010      # Taichi Lang - Real-Time Event - Simple Piston Generated Wave       Taichi script opens a GUI window and runs until closed
+# hdro-0020      # Celeris - Seaside, OR Experimental Replication                     Celeris: GPU + display window, address lookup and BRAILS over network
+# hdro-0021      # Celeris - OSU Large Wave Flume                                     Celeris: GPU + display window (setrun.py uses Evolve_Display)
+# hdro-0022      # Celeris - Tsunami Vulnerability of a School in Loiza, PR           Celeris: GPU + display window, network, 1250 s simulation

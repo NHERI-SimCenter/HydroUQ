@@ -84,6 +84,7 @@ UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 #include <RunWidget.h>
 #include <InputWidgetBIM.h>
 #include <HydroEDP_Selection.h>
+#include <Stampede3Machine.h>
 // #include <EDP_Selection.h>
 
 
@@ -199,6 +200,7 @@ WorkflowAppHydroUQ::WorkflowAppHydroUQ(RemoteService *theService, QWidget *paren
     });
     connect(localApp, SIGNAL(processResults(QString&)), this, SLOT(processResults(QString&)));
     connect(localApp, SIGNAL(runComplete()), this, SLOT(runComplete())); // swao with next?
+    connect(localApp, SIGNAL(runComplete()), this, SIGNAL(sendLocalRunComplete())); // CLI waits on this
     connect(localApp,SIGNAL(sendErrorMessage(QString)),
 	    this,SLOT(errorMessage(QString)));
     connect(localApp,SIGNAL(sendStatusMessage(QString)),
@@ -609,9 +611,12 @@ bool WorkflowAppHydroUQ::canRunLocally()
         if(!app->supportsLocalRun())
         {
             theRunWidget->close();
-            QMessageBox msgBox;
-            msgBox.setText("The current workflow cannot run locally, please run at DesignSafe instead.");
-            msgBox.exec();
+            // no modal box when run from the command line (window never shown): it would block the CLI
+            if (this->window()->isVisible()) {
+                QMessageBox msgBox;
+                msgBox.setText("The current workflow cannot run locally, please run at DesignSafe instead.");
+                msgBox.exec();
+            }
             return false;
         }
     }
@@ -703,8 +708,10 @@ WorkflowAppHydroUQ::outputToJSON(QJsonObject &jsonObjectTop) {
         { this->errorMessage("ERROR: WorkflowAppHydroUQ::outputToJSON() theRunWidget->outputToJSON() returned false!"); return result; }
 
     // theResults
-    // sy - to save results
-    result = theResults->outputToJSON(jsonObjectTop);
+    // sy - to save results (in their own object, as quoFEM; CI compares uqResults)
+    QJsonObject uqResObj;
+    result = theResults->outputToJSON(uqResObj);
+    jsonObjectTop["uqResults"] = uqResObj;
     if (result == false)
         { this->errorMessage("ERROR: WorkflowAppHydroUQ::outputToJSON() theResults->outputToJSON() returned false!"); return result; }
 
@@ -793,6 +800,7 @@ WorkflowAppHydroUQ::clear(void)
     theUQ_Selection->clear();
     theEventSelection->clear();
     theAnalysisSelection->clear();
+    theResults->clear();
 
     // // Function theUQ_Selection->getResults returns UQ simulation results to the theResults from a "Workflow" perspective. I.e., it will host the results after retrieving the data from a completed workflow simulation on a remote HPC system (or local if that is implemented). It won't contain the results from an "individual" app/tool perspective, i.e. if just EVT is ran to perform a normal CFD simulation, the results will be in the EVT app in its own results widget. Depending on the EVT implementation, this widget can be theResults if it is "passed" to it. (JB)
     // theResults=theUQ_Selection->getResults();
@@ -878,7 +886,6 @@ WorkflowAppHydroUQ::inputFromJSON(QJsonObject &jsonObject)
     */
 
     theEventSelection->inputFromJSON(jsonObject);
-    theRVs->inputFromJSON(jsonObject);
     theRunWidget->inputFromJSON(jsonObject);
 
     if (jsonObject.contains("EDP")) {
@@ -892,6 +899,11 @@ WorkflowAppHydroUQ::inputFromJSON(QJsonObject &jsonObject)
     if (theUQ_Selection->inputFromJSON(jsonObject) == false) {
        this->errorMessage("Hydro_UQ: failed to read UQ Method data");
     } 
+
+    // RVs after UQ: each RV is created with the UQ engine's current defaults, so loaded
+    // before UQ they get Dakota's distribution list and e.g. a SimCenterUQ
+    // "Truncated exponential" or "Gamma" RV is lost (becomes an empty Constant)
+    theRVs->inputFromJSON(jsonObject);
     if (theSIM->inputFromJSON(jsonObject) == false) {
         this->errorMessage("Hydro_UQ: failed to read SIM Modeling Method data");
     }
@@ -902,10 +914,36 @@ WorkflowAppHydroUQ::inputFromJSON(QJsonObject &jsonObject)
     // Below allows users to load in existing results from a previous run / example. Appear in RES tab.
     // sy - to display results
     auto *theNewResults = theUQ_Selection->getResults();
-    if (theNewResults->inputFromJSON(jsonObject) == false) {
-        this->errorMessage("Hydro_UQ: failed to read RES Method data");
+
+    // results now saved in uqResults; older files have them at top level
+    if (theNewResults != NULL) {
+        if (jsonObject.value("uqResults").isObject()) {
+            QJsonObject uqRes = jsonObject.value("uqResults").toObject();
+            if (theNewResults->inputFromJSON(uqRes) == false)
+                this->errorMessage("Hydro_UQ: failed to read RES Method data");
+        } else if (jsonObject.contains("resultType")) {
+            if (theNewResults->inputFromJSON(jsonObject) == false)
+                this->errorMessage("Hydro_UQ: failed to read RES Method data");
+        }
     }
-    theResults->setResultWidget(theNewResults);
+
+    //
+    // swap in the new results widget, as done in processResults (setResultWidget would
+    // nest it inside the old one, which clear() and outputToJSON() then never reach)
+    //
+
+    if (theNewResults != NULL && theNewResults != theResults) {
+        connect(theNewResults,SIGNAL(sendStatusMessage(QString)), this,SLOT(statusMessage(QString)));
+        connect(theNewResults,SIGNAL(sendErrorMessage(QString)), this,SLOT(errorMessage(QString)));
+
+        QWidget *oldResults = theComponentSelection->swapComponent(QString("RES"), theNewResults);
+        if (oldResults != NULL) {
+            disconnect(oldResults,SIGNAL(sendErrorMessage(QString)), this,SLOT(errorMessage(QString)));
+            disconnect(oldResults,SIGNAL(sendFatalMessage(QString)), this,SLOT(fatalMessage(QString)));
+            delete oldResults;
+        }
+        theResults = theNewResults;
+    }
     this->statusMessage("WorkflowAppHydroUQ::inputFromJSON - Done Loading File");
     return true;  
 
@@ -931,9 +969,10 @@ WorkflowAppHydroUQ::inputFromJSON(QJsonObject &jsonObject)
 void
 WorkflowAppHydroUQ::onRunButtonClicked() {
     emit errorMessage("");
-    if (!canRunLocally())
+    if (!canRunLocally()) {
         emit errorMessage("HydroUQ cannot be run locally yet. Please run remotely on DesignSafe.");
-    else
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
+    } else
     {
         theRunWidget->hide();
         theRunWidget->setMinimumWidth(this->width()*0.5);
@@ -1043,12 +1082,14 @@ WorkflowAppHydroUQ::setUpForApplicationRun(QString &workingDir, QString &subDir)
     // copyPath(path, tmpDirectory, false);
     if (theSIM->copyFiles(templateDirectory) == false) {
       errorMessage("Workflow Failed to start as SIM failed in copyFiles");
+      emit sendLocalRunComplete(); // run never starts; CLI waits on this
       return;
     } else {
       qDebug() << "SIM copyFiles() successful";
     }
     if (theEventSelection->copyFiles(templateDirectory) == false) {
       errorMessage("Workflow Failed to start as EVENT failed in copyFiles");
+      emit sendLocalRunComplete(); // run never starts; CLI waits on this
       return;
     } else {
       qDebug() << "EVENT copyFiles() successful";
@@ -1056,18 +1097,21 @@ WorkflowAppHydroUQ::setUpForApplicationRun(QString &workingDir, QString &subDir)
 
     if (theAnalysisSelection->copyFiles(templateDirectory) == false) {
       errorMessage("Workflow Failed to start as FEM failed in copyFiles");
+      emit sendLocalRunComplete(); // run never starts; CLI waits on this
       return;
     } else {
       qDebug() << "FEM copyFiles() successful";
     }
     if (theUQ_Selection->copyFiles(templateDirectory) == false) {
         errorMessage("Workflow Failed to start as UQ failed in copyFiles");
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     } else {
         qDebug() << "UQ copyFiles() successful";
     }
     if (theEDP_Selection->copyFiles(templateDirectory) == false) {
         errorMessage("Workflow Failed to start as EDP failed in copyFiles");
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     } else {
         qDebug() << "EDP copyFiles() successful";
@@ -1086,6 +1130,7 @@ WorkflowAppHydroUQ::setUpForApplicationRun(QString &workingDir, QString &subDir)
     if (!file.open(QFile::WriteOnly | QFile::Text)) {
         //errorMessage();
         qDebug() << "ERROR - FATAL - WorkflowAppHydroUQ::setUpForApplicationRun failed to open file for writing";
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
     QJsonObject json;
@@ -1093,6 +1138,7 @@ WorkflowAppHydroUQ::setUpForApplicationRun(QString &workingDir, QString &subDir)
     if (!validOutput) 
     {
         errorMessage("ERROR - FATAL - WorkflowAppHydroUQ::setUpForApplicationRun receieved outputToJSON() as false");
+        emit sendLocalRunComplete(); // run never starts; CLI waits on this
         return;
     }
     json["runDir"]=tmpDirectory;
@@ -1144,6 +1190,7 @@ WorkflowAppHydroUQ::setUpForApplicationRun(QString &workingDir, QString &subDir)
     {
         if (!canRunLocally()) {
             qDebug() << "WorkflowAppHydroUQ::setUpForApplicationRun - Cannot run locally, returning";
+            emit sendLocalRunComplete(); // run never starts; CLI waits on this
             return;
         }
     }
