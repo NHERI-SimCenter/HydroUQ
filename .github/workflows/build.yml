@@ -30,7 +30,7 @@ concurrency:
 
 env:
   QT_VERSION: 6.10.2
-  QT_MODULES: qtcharts qtwebengine qtwebchannel qtpositioning qt3d qt5compat
+  QT_MODULES: qtcharts qtwebengine qtwebchannel qtpositioning qt3d qtshadertools qt5compat   # qtshadertools: Qt3D rhi renderer needs it at run time
   # (not DAKOTA_VERSION: the backend build scripts read that as the 624-style number)
   DAKOTA_RELEASE: 6.24.0
   # OpenSees: CI artifacts until OpenSees publishes release assets (expire 2027-03-13)
