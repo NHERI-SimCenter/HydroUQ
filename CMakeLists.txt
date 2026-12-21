@@ -50,12 +50,12 @@ set(HEADERS
     
 set(RESOURCES 
     images.qrc
-    resources.qrc
+    Resources.qrc
     objects.qrc
     styles.qrc
     EVENTS/CelerisWebGPU/volumetric.qrc
     images.qrc
-    resources.qrc
+    Resources.qrc
     styles.qrc
     objects.qrc
     scripts.qrc 

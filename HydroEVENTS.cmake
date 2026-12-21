@@ -175,7 +175,7 @@ function(simcenter_add_hydro_events target)
   )
 
   set(RESOURCES
-    resources.qrc
+    Resources.qrc
   )
 
   target_sources(${target} PRIVATE ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
